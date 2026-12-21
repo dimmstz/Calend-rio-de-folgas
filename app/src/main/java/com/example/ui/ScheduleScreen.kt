@@ -71,6 +71,8 @@ fun ScheduleScreen(
     val strategyDoubleLabel = stringResource(R.string.strategy_double)
     val shareTitle = stringResource(R.string.share_sheet_title)
     val clipboardLabel = stringResource(R.string.clipboard_label)
+    val copyErrorMessage = stringResource(R.string.snackbar_copy_error)
+    val shareErrorMessage = stringResource(R.string.snackbar_share_error)
 
     val appliedMessageForNext = stringResource(
         R.string.snackbar_applied,
@@ -91,10 +93,16 @@ fun ScheduleScreen(
 
     val performCopy: () -> Unit = {
         val text = viewModel.buildWhatsAppSummary()
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(clipboardLabel, text))
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val success = if (clipboard != null) {
+            runCatching {
+                clipboard.setPrimaryClip(ClipData.newPlainText(clipboardLabel, text))
+            }.isSuccess
+        } else {
+            false
+        }
         scope.launch {
-            snackbarHostState.showSnackbar(copiedMessage)
+            snackbarHostState.showSnackbar(if (success) copiedMessage else copyErrorMessage)
         }
     }
 
@@ -104,7 +112,14 @@ fun ScheduleScreen(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(shareIntent, shareTitle))
+        val launched = runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, shareTitle))
+        }.isSuccess
+        if (!launched) {
+            scope.launch {
+                snackbarHostState.showSnackbar(shareErrorMessage)
+            }
+        }
     }
 
     val performApplyForecast: () -> Unit = {

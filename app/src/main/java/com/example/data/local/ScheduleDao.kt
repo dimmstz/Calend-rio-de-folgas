@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -14,8 +15,8 @@ interface ScheduleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMark(mark: DayMarkEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertMarks(marks: List<DayMarkEntity>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMarksIgnoreConflict(marks: List<DayMarkEntity>)
 
     @Query("DELETE FROM day_marks WHERE dateKey = :dateKey")
     suspend fun deleteMark(dateKey: String)
@@ -25,6 +26,18 @@ interface ScheduleDao {
 
     @Query("DELETE FROM day_marks WHERE dateKey LIKE :prefix || '%' AND markType = :markType")
     suspend fun deleteMarksByPrefixAndType(prefix: String, markType: String)
+
+    @Transaction
+    suspend fun replaceMonthDayOffs(
+        prefix: String,
+        dayOffType: String,
+        marks: List<DayMarkEntity>,
+    ) {
+        deleteMarksByPrefixAndType(prefix = prefix, markType = dayOffType)
+        if (marks.isNotEmpty()) {
+            insertMarksIgnoreConflict(marks)
+        }
+    }
 
     @Query("SELECT * FROM app_settings")
     fun observeSettings(): Flow<List<AppSettingEntity>>

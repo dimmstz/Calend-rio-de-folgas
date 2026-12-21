@@ -21,6 +21,10 @@ class ForecastEngineTest {
         assertEquals(28, YearMonthKey(2025, 2).daysInMonth())
         assertEquals(YearMonthKey(2027, 1), YearMonthKey(2026, 12).next())
         assertEquals(YearMonthKey(2025, 12), YearMonthKey(2026, 1).previous())
+        assertEquals(CalendarDay(2024, 2, 29), CalendarDay.fromKey("2024-02-29"))
+        assertEquals(null, CalendarDay.fromKey("2025-02-29"))
+        assertEquals(null, CalendarDay.fromKey("2026-02-31"))
+        assertEquals(null, CalendarDay.fromKey("2026-04-31"))
     }
 
     @Test

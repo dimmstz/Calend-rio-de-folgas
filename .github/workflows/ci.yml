@@ -41,9 +41,10 @@ jobs:
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           (yes || true) | sdkmanager --licenses > /dev/null 2>&1 || true
 
-          if sdkmanager --list 2>/dev/null | grep -q 'platforms;android-37\.0'; then
-            sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
-          else
+          if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ -d "$SDK_DIR/build-tools/37.0.0" ]; then
+            echo "Android SDK 37.0 e build-tools 37.0.0 já instalados."
+          elif ! sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"; then
+            echo "Fallback: instalando platforms;android-37 e build-tools;37.0.0..."
             sdkmanager --install "platforms;android-37" "build-tools;37.0.0"
           fi
 

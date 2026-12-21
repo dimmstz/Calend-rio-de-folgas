@@ -47,4 +47,6 @@
     <string name="snackbar_applied">Previsão aplicada em %1$s.</string>
     <string name="snackbar_holiday_mode_on">Modo Feriado ativo.</string>
     <string name="snackbar_variation">Variação nº %1$d (%2$s).</string>
+    <string name="snackbar_copy_error">Não foi possível copiar o resumo.</string>
+    <string name="snackbar_share_error">Nenhum app disponível para compartilhar.</string>
 </resources>

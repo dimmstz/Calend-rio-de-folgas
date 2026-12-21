@@ -53,7 +53,7 @@ data class YearMonthKey(val year: Int, val month: Int) : Comparable<YearMonthKey
         if (month == 12) YearMonthKey(year + 1, 1) else YearMonthKey(year, month + 1)
 
     fun daysInMonth(): Int {
-        val cal = Calendar.getInstance(Locale("pt", "BR"))
+        val cal = Calendar.getInstance(Locale.forLanguageTag("pt-BR"))
         cal.clear()
         cal.set(year, month - 1, 1)
         return cal.getActualMaximum(Calendar.DAY_OF_MONTH)
@@ -148,10 +148,10 @@ data class CalendarDay(val year: Int, val month: Int, val day: Int) : Comparable
     }
 
     fun formatShortPt(): String =
-        String.format(Locale("pt", "BR"), "%02d/%02d (%s)", day, month, shortWeekdayPt())
+        String.format(Locale.forLanguageTag("pt-BR"), "%02d/%02d (%s)", day, month, shortWeekdayPt())
 
     fun formatDayMonth(): String =
-        String.format(Locale("pt", "BR"), "%02d/%02d", day, month)
+        String.format(Locale.forLanguageTag("pt-BR"), "%02d/%02d", day, month)
 
     override fun compareTo(other: CalendarDay): Int {
         val y = year.compareTo(other.year)
@@ -179,7 +179,7 @@ data class CalendarDay(val year: Int, val month: Int, val day: Int) : Comparable
             val y = parts[0].toIntOrNull() ?: return null
             val m = parts[1].toIntOrNull() ?: return null
             val d = parts[2].toIntOrNull() ?: return null
-            if (m !in 1..12 || d !in 1..31) return null
+            if (m !in 1..12 || d < 1 || d > YearMonthKey(y, m).daysInMonth()) return null
             return CalendarDay(y, m, d)
         }
     }

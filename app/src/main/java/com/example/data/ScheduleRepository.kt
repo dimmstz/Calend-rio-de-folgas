@@ -53,17 +53,15 @@ class ScheduleRepository(private val dao: ScheduleDao) {
         targetMonth: YearMonthKey,
         forecastedDays: Set<CalendarDay>,
     ) {
-        // Remove previous DAY_OFF marks in the target month, keep HOLIDAY adjustments intact.
-        dao.deleteMarksByPrefixAndType(
-            prefix = targetMonth.storagePrefix(),
-            markType = DayMarkType.DAY_OFF.storageValue,
-        )
+        // Atomically replace DAY_OFF marks in the target month while preserving HOLIDAY adjustments.
         val entities = forecastedDays
             .filter { it.toYearMonth() == targetMonth }
             .map { DayMarkEntity(dateKey = it.toKey(), markType = DayMarkType.DAY_OFF.storageValue) }
-        if (entities.isNotEmpty()) {
-            dao.upsertMarks(entities)
-        }
+        dao.replaceMonthDayOffs(
+            prefix = targetMonth.storagePrefix(),
+            dayOffType = DayMarkType.DAY_OFF.storageValue,
+            marks = entities,
+        )
     }
 
     suspend fun setWeekStartMode(mode: WeekStartMode) {
