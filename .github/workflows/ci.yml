@@ -34,7 +34,7 @@ jobs:
           packages: 'platforms;android-37.0 build-tools;37.0.0'
 
       - name: Configurar cache do Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Garantir permissão de execução no gradlew
         run: chmod +x gradlew
