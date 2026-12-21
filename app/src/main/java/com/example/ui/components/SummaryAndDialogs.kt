@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -272,7 +273,7 @@ fun ApplyForecastDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_apply_title, targetMonthTitle)) },
-        text = { Text(stringResource(R.string.dialog_apply_body, targetMonthTitle, existingCount)) },
+        text = { Text(pluralStringResource(R.plurals.dialog_apply_body, existingCount, targetMonthTitle, existingCount)) },
         confirmButton = {
             Button(
                 onClick = onConfirm,

@@ -65,20 +65,34 @@ fun ScheduleScreen(
     val copiedMessage = stringResource(R.string.snackbar_copied)
     val clearedMessage = stringResource(R.string.snackbar_cleared)
     val holidayModeMessage = stringResource(R.string.snackbar_holiday_mode_on)
+    val strategyAutoLabel = stringResource(R.string.strategy_auto)
+    val strategySundaysLabel = stringResource(R.string.strategy_sundays)
+    val strategyAlternatingLabel = stringResource(R.string.strategy_alternating)
+    val strategyDoubleLabel = stringResource(R.string.strategy_double)
+    val shareTitle = stringResource(R.string.share_sheet_title)
+    val clipboardLabel = stringResource(R.string.clipboard_label)
 
-    val strategyLabel: (ForecastStrategy) -> String = { strat ->
-        when (strat) {
-            ForecastStrategy.AUTO_PATTERN -> context.getString(R.string.strategy_auto)
-            ForecastStrategy.PRIORITIZE_SUNDAYS -> context.getString(R.string.strategy_sundays)
-            ForecastStrategy.ALTERNATING -> context.getString(R.string.strategy_alternating)
-            ForecastStrategy.DOUBLE_OFF -> context.getString(R.string.strategy_double)
-        }
+    val appliedMessageForNext = stringResource(
+        R.string.snackbar_applied,
+        state.forecast.targetMonth.displayTitle(),
+    )
+    val activeStrategyLabel = when (state.selectedStrategy) {
+        ForecastStrategy.AUTO_PATTERN -> strategyAutoLabel
+        ForecastStrategy.PRIORITIZE_SUNDAYS -> strategySundaysLabel
+        ForecastStrategy.ALTERNATING -> strategyAlternatingLabel
+        ForecastStrategy.DOUBLE_OFF -> strategyDoubleLabel
     }
+    val nextVariationNumber = ((state.variationIndex + 1) % 6) + 1
+    val nextVariationSnackbar = stringResource(
+        R.string.snackbar_variation,
+        nextVariationNumber,
+        activeStrategyLabel,
+    )
 
     val performCopy: () -> Unit = {
         val text = viewModel.buildWhatsAppSummary()
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Resumo Escala 5x2", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText(clipboardLabel, text))
         scope.launch {
             snackbarHostState.showSnackbar(copiedMessage)
         }
@@ -90,15 +104,22 @@ fun ScheduleScreen(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Compartilhar escala 5x2"))
+        context.startActivity(Intent.createChooser(shareIntent, shareTitle))
     }
 
     val performApplyForecast: () -> Unit = {
-        val appliedMonth = viewModel.applyForecastAsCurrentMonth()
+        val message = appliedMessageForNext
+        viewModel.applyForecastAsCurrentMonth()
         scope.launch {
-            snackbarHostState.showSnackbar(
-                context.getString(R.string.snackbar_applied, appliedMonth.displayTitle())
-            )
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val performRecalculate: () -> Unit = {
+        val message = nextVariationSnackbar
+        viewModel.cycleForecastVariation()
+        scope.launch {
+            snackbarHostState.showSnackbar(message)
         }
     }
 
@@ -196,18 +217,7 @@ fun ScheduleScreen(
                                 selectedStrategy = state.selectedStrategy,
                                 allMarks = state.allMarks,
                                 onSelectStrategy = viewModel::selectForecastStrategy,
-                                onRecalculateVariation = {
-                                    val variation = viewModel.cycleForecastVariation()
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            context.getString(
-                                                R.string.snackbar_variation,
-                                                variation,
-                                                strategyLabel(state.selectedStrategy),
-                                            )
-                                        )
-                                    }
-                                },
+                                onRecalculateVariation = performRecalculate,
                                 onApplyForecast = {
                                     if (state.nextMonthExistingMarksCount > 0) {
                                         showApplyDialog = true
@@ -241,7 +251,6 @@ fun ScheduleScreen(
                             onDayLongPress = viewModel::onDayLongPressed,
                         )
 
-                        // Summary & Actions card positioned right between the two calendars
                         SummaryAndActionsCard(
                             totalDaysOff = state.goalSummary.totalDaysOffInMonth,
                             totalHolidays = state.goalSummary.totalHolidaysInMonth,
@@ -259,18 +268,7 @@ fun ScheduleScreen(
                             selectedStrategy = state.selectedStrategy,
                             allMarks = state.allMarks,
                             onSelectStrategy = viewModel::selectForecastStrategy,
-                            onRecalculateVariation = {
-                                val variation = viewModel.cycleForecastVariation()
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        context.getString(
-                                            R.string.snackbar_variation,
-                                            variation,
-                                            strategyLabel(state.selectedStrategy),
-                                        )
-                                    )
-                                }
-                            },
+                            onRecalculateVariation = performRecalculate,
                             onApplyForecast = {
                                 if (state.nextMonthExistingMarksCount > 0) {
                                     showApplyDialog = true

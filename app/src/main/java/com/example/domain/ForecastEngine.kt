@@ -1,9 +1,18 @@
 package com.example.domain
 
+import kotlin.math.abs
+
 enum class WeekGoalStatus {
     OK,
     UNDER,
     OVER,
+}
+
+enum class DetectedModelKind {
+    NONE,
+    FIXED,
+    ALTERNATING_AB,
+    ROTATING,
 }
 
 data class WeekSummary(
@@ -34,9 +43,12 @@ data class ForecastResult(
     val maxWorkStreakDays: Int,
     val effectiveStrategy: ForecastStrategy,
     val variationNumber: Int,
+    val detectedModel: DetectedModelKind = DetectedModelKind.NONE,
 )
 
 object ForecastEngine {
+
+    private val WEEKDAY_SHORT_PT = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
 
     /**
      * Generates the list of 7-day week rows covering the entire month grid.
@@ -109,12 +121,15 @@ object ForecastEngine {
     }
 
     /**
-     * Generates a smart 5x2 forecast for the month immediately following [currentMonth].
+     * Projects the next month's 5x2 schedule strictly from the current month's confirmed days off
+     * and detected day-off model:
+     * - Fixed pair (same 2 weekdays every week, e.g., Ter+Qua, Qua+Dom, Sáb+Dom)
+     * - Alternating A/B cycle (two distinct pairs alternating week by week)
+     * - Progressive rotation (+d / -d weekdays shift per week, modulo 7)
      *
-     * Guarantees:
-     * 1. Exactly 2 days off per week cycle (respecting days off already marked in the boundary week).
-     * 2. Detects recurring weekdays / weekend preference / double vs alternating pattern from last 2–4 weeks.
-     * 3. Prevents > 6 consecutive working days across the month boundary and inside the next month.
+     * Always enforces:
+     * 1. Exactly 2 days off per 7-day cycle (counting confirmed days already in the boundary week).
+     * 2. No more than 6 consecutive work days across the month transition and within the next month.
      */
     fun generateNextMonthForecast(
         currentMonth: YearMonthKey,
@@ -124,53 +139,61 @@ object ForecastEngine {
         variationIndex: Int,
     ): ForecastResult {
         val targetMonth = currentMonth.next()
-        val analysis = analyzeRecentPattern(currentMonth, weekStartMode, allMarks)
-        val effectiveStrategy = when (strategy) {
-            ForecastStrategy.AUTO_PATTERN -> analysis.preferredStrategy
-            else -> strategy
+        val analysis = analyzeCurrentMonthModel(currentMonth, weekStartMode, allMarks)
+        val effectiveStrategy = if (strategy == ForecastStrategy.AUTO_PATTERN) {
+            analysis.preferredStrategy
+        } else {
+            strategy
         }
 
         val targetWeeks = buildMonthWeeks(targetMonth, weekStartMode)
         val candidatePairs = buildCandidatePairs(
             weekStartMode = weekStartMode,
             effectiveStrategy = effectiveStrategy,
-            weekdayWeights = analysis.weekdayWeights,
+            analysis = analysis,
             variationIndex = variationIndex,
         )
 
         val selectedDays = mutableSetOf<CalendarDay>()
-        val selectedByWeek = mutableListOf<Pair<List<CalendarDay>, MutableList<CalendarDay>>>()
 
         targetWeeks.forEachIndexed { weekIdx, row ->
             val alreadyOffInBoundary = row.filter { day ->
-                day.toYearMonth() != targetMonth &&
-                    day.toYearMonth() == currentMonth &&
-                    allMarks[day] == DayMarkType.DAY_OFF
+                day.toYearMonth() == currentMonth && allMarks[day] == DayMarkType.DAY_OFF
             }
-            val fixedNeeded = (2 - alreadyOffInBoundary.size).coerceAtLeast(0)
+            val needed = (2 - alreadyOffInBoundary.size).coerceAtLeast(0)
             val availableInTarget = row.filter { it.toYearMonth() == targetMonth }
 
-            if (fixedNeeded == 0 || availableInTarget.isEmpty()) {
-                selectedByWeek.add(row to alreadyOffInBoundary.toMutableList())
-                return@forEachIndexed
-            }
+            if (needed == 0 || availableInTarget.isEmpty()) return@forEachIndexed
+
+            // Compute step offset relative to the last analyzed week of the current month.
+            val stepFromLastAnalyzed = computeStepsFromLastAnalyzed(
+                rowStart = row.first(),
+                lastAnalyzedWeekStart = analysis.lastAnalyzedWeekStart,
+                fallbackIdx = weekIdx + 1,
+            )
+
+            val desiredPair = resolvePairForWeek(
+                strategy = strategy,
+                effectiveStrategy = effectiveStrategy,
+                analysis = analysis,
+                candidatePairs = candidatePairs,
+                stepFromLastAnalyzed = stepFromLastAnalyzed,
+                weekIdx = weekIdx,
+                variationIndex = variationIndex,
+            )
 
             val weekChoice = pickDaysForWeek(
                 row = row,
                 availableInTarget = availableInTarget,
                 alreadyOff = alreadyOffInBoundary,
-                needed = fixedNeeded,
-                weekIdx = weekIdx,
-                candidatePairs = candidatePairs,
-                variationIndex = variationIndex,
+                needed = needed,
+                desiredPair = desiredPair,
                 effectiveStrategy = effectiveStrategy,
                 analysis = analysis,
             )
             selectedDays.addAll(weekChoice)
-            selectedByWeek.add(row to (alreadyOffInBoundary + weekChoice).toMutableList())
         }
 
-        // Enforce max 6 consecutive working days across month boundary and inside next month.
         val adjustedDays = enforceMaxWorkStreak(
             currentMonth = currentMonth,
             targetMonth = targetMonth,
@@ -189,7 +212,7 @@ object ForecastEngine {
         val description = buildPatternDescription(
             strategy = strategy,
             analysis = analysis,
-            effectiveStrategy = effectiveStrategy,
+            primaryPair = candidatePairs.firstOrNull() ?: (5 to 6),
             maxStreak = maxStreak,
         )
 
@@ -200,161 +223,351 @@ object ForecastEngine {
             maxWorkStreakDays = maxStreak,
             effectiveStrategy = effectiveStrategy,
             variationNumber = (variationIndex % 6) + 1,
+            detectedModel = if (strategy == ForecastStrategy.AUTO_PATTERN) {
+                analysis.modelKind
+            } else {
+                DetectedModelKind.FIXED
+            },
         )
     }
+
+    private data class WeekPatternRecord(
+        val weekStart: CalendarDay,
+        val dows: List<Int>,
+        val isAdjacent: Boolean,
+    )
 
     private data class PatternAnalysis(
         val weekdayWeights: DoubleArray,
         val hasHistory: Boolean,
-        val weeksAnalyzed: Int,
+        val modelKind: DetectedModelKind,
+        val primaryPair: Pair<Int, Int>,
+        val secondaryPair: Pair<Int, Int>?,
+        val rotationStep: Int,
+        val lastAnalyzedWeekStart: CalendarDay?,
+        val lastAnalyzedPair: Pair<Int, Int>?,
         val isConsecutiveDominant: Boolean,
-        val prefersWeekends: Boolean,
-        val prefersSundays: Boolean,
         val preferredStrategy: ForecastStrategy,
-        val topWeekdaysLabel: String,
+        val preferredNonSundayPartner: Int?,
     )
 
-    private fun analyzeRecentPattern(
+    private fun analyzeCurrentMonthModel(
         currentMonth: YearMonthKey,
         weekStartMode: WeekStartMode,
         allMarks: Map<CalendarDay, DayMarkType>,
     ): PatternAnalysis {
         val weeks = buildMonthWeeks(currentMonth, weekStartMode)
-        val recentWeeksWithData = weeks
-            .filter { row -> row.any { allMarks[it] == DayMarkType.DAY_OFF } }
-            .takeLast(4)
-
-        val weights = DoubleArray(7) { 0.0 } // index = mondayBasedDow (0=Mon..6=Sun)
+        val records = mutableListOf<WeekPatternRecord>()
+        val weights = DoubleArray(7)
         var doubleCount = 0
         var splitCount = 0
         var sundayHits = 0
-        var weekendHits = 0
         var totalOffs = 0
 
-        recentWeeksWithData.forEachIndexed { idx, row ->
-            // More recent weeks get slightly higher weight.
-            val recencyWeight = 1.0 + (idx * 0.35)
+        val weeksWithMarks = weeks.filter { row -> row.any { allMarks[it] == DayMarkType.DAY_OFF } }
+        weeksWithMarks.forEachIndexed { idx, row ->
+            val recencyWeight = 1.0 + (idx * 0.4)
             val offs = row.filter { allMarks[it] == DayMarkType.DAY_OFF }.sorted()
             offs.forEach { day ->
                 val dow = day.mondayBasedDow()
                 weights[dow] += recencyWeight
                 if (dow == 6) sundayHits++
-                if (dow == 5 || dow == 6) weekendHits++
                 totalOffs++
             }
+
             if (offs.size >= 2) {
-                var hasAdjacent = false
-                for (i in 0 until offs.lastIndex) {
-                    if (offs[i].plusDays(1) == offs[i + 1]) {
-                        hasAdjacent = true
-                        break
-                    }
-                }
-                if (hasAdjacent) doubleCount++ else splitCount++
+                // Take the 2 days belonging most clearly to currentMonth if there are > 2 marked.
+                val chosenOffs = offs
+                    .sortedByDescending { if (it.toYearMonth() == currentMonth) 1 else 0 }
+                    .take(2)
+                    .sorted()
+                val adjacent = areAdjacentInCycle(chosenOffs[0].mondayBasedDow(), chosenOffs[1].mondayBasedDow())
+                if (adjacent) doubleCount++ else splitCount++
+                records.add(
+                    WeekPatternRecord(
+                        weekStart = row.first(),
+                        dows = chosenOffs.map { it.mondayBasedDow() }.sorted(),
+                        isAdjacent = adjacent,
+                    )
+                )
             }
         }
 
-        val hasHistory = totalOffs > 0
-        val prefersSundays = hasHistory && sundayHits >= (recentWeeksWithData.size + 1) / 2
-        val prefersWeekends = hasHistory && weekendHits.toDouble() / totalOffs >= 0.55
-        val isDouble = hasHistory && doubleCount > splitCount
+        if (totalOffs == 0) {
+            return PatternAnalysis(
+                weekdayWeights = weights,
+                hasHistory = false,
+                modelKind = DetectedModelKind.NONE,
+                primaryPair = 5 to 6,
+                secondaryPair = null,
+                rotationStep = 0,
+                lastAnalyzedWeekStart = null,
+                lastAnalyzedPair = null,
+                isConsecutiveDominant = true,
+                preferredStrategy = ForecastStrategy.DOUBLE_OFF,
+                preferredNonSundayPartner = 5,
+            )
+        }
+
+        val ranked = (0..6).sortedByDescending { weights[it] }
+        val fallbackPrimary = canonicalPair(ranked[0], ranked[1])
+        val isDouble = doubleCount > splitCount || (records.isEmpty() && areAdjacentInCycle(fallbackPrimary.first, fallbackPrimary.second))
+        val prefersSundays = sundayHits >= (weeksWithMarks.size + 1) / 2
+        val preferredPartner = (0..5).maxByOrNull { weights[it] }?.takeIf { weights[it] > 0.0 }
 
         val preferredStrategy = when {
-            !hasHistory -> ForecastStrategy.DOUBLE_OFF
             isDouble -> ForecastStrategy.DOUBLE_OFF
             prefersSundays -> ForecastStrategy.PRIORITIZE_SUNDAYS
             else -> ForecastStrategy.ALTERNATING
         }
 
-        val weekdayNames = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
-        val topLabel = if (!hasHistory) {
-            "Sáb e Dom (padrão inicial)"
-        } else {
-            val ranked = (0..6).sortedByDescending { weights[it] }.filter { weights[it] > 0.0 }.take(2)
-            ranked.joinToString(" e ") { weekdayNames[it] }
+        // Detect exact weekly model from complete 2-day-off weeks of the current month.
+        val lastRec = records.lastOrNull()
+        val recentPairs = records.takeLast(4).map { canonicalPair(it.dows[0], it.dows[1]) }
+
+        // 1) Check progressive rotation (constant step +1/+2/-1/-2 mod 7 between consecutive weeks)
+        val detectedRotation = detectRotationStep(records.takeLast(4))
+        if (detectedRotation != null && lastRec != null) {
+            val lastPair = canonicalPair(lastRec.dows[0], lastRec.dows[1])
+            return PatternAnalysis(
+                weekdayWeights = weights,
+                hasHistory = true,
+                modelKind = DetectedModelKind.ROTATING,
+                primaryPair = lastPair,
+                secondaryPair = null,
+                rotationStep = detectedRotation,
+                lastAnalyzedWeekStart = lastRec.weekStart,
+                lastAnalyzedPair = lastPair,
+                isConsecutiveDominant = isDouble,
+                preferredStrategy = preferredStrategy,
+                preferredNonSundayPartner = preferredPartner,
+            )
         }
+
+        // 2) Check alternating A/B two-week cycle (e.g., Sáb+Dom / Qua+Qui / Sáb+Dom / Qua+Qui)
+        if (recentPairs.size >= 2) {
+            val unique = recentPairs.distinct()
+            if (unique.size == 2) {
+                val isAlternating = recentPairs.zipWithNext().all { (a, b) -> a != b }
+                if (isAlternating && lastRec != null) {
+                    val lastPair = recentPairs.last()
+                    val otherPair = unique.first { it != lastPair }
+                    return PatternAnalysis(
+                        weekdayWeights = weights,
+                        hasHistory = true,
+                        modelKind = DetectedModelKind.ALTERNATING_AB,
+                        primaryPair = lastPair,
+                        secondaryPair = otherPair,
+                        rotationStep = 0,
+                        lastAnalyzedWeekStart = lastRec.weekStart,
+                        lastAnalyzedPair = lastPair,
+                        isConsecutiveDominant = isDouble,
+                        preferredStrategy = preferredStrategy,
+                        preferredNonSundayPartner = preferredPartner,
+                    )
+                }
+            }
+        }
+
+        // 3) Default to fixed pair weighted by recent frequency (honors exact user pair like Ter+Qua!)
+        val weightedPairCounts = mutableMapOf<Pair<Int, Int>, Double>()
+        records.forEachIndexed { idx, rec ->
+            val pair = canonicalPair(rec.dows[0], rec.dows[1])
+            val w = 1.0 + idx * 0.4
+            weightedPairCounts[pair] = (weightedPairCounts[pair] ?: 0.0) + w
+        }
+        val bestPair = weightedPairCounts.maxByOrNull { it.value }?.key ?: fallbackPrimary
 
         return PatternAnalysis(
             weekdayWeights = weights,
-            hasHistory = hasHistory,
-            weeksAnalyzed = recentWeeksWithData.size,
+            hasHistory = true,
+            modelKind = DetectedModelKind.FIXED,
+            primaryPair = bestPair,
+            secondaryPair = null,
+            rotationStep = 0,
+            lastAnalyzedWeekStart = lastRec?.weekStart,
+            lastAnalyzedPair = lastRec?.let { canonicalPair(it.dows[0], it.dows[1]) } ?: bestPair,
             isConsecutiveDominant = isDouble,
-            prefersWeekends = prefersWeekends,
-            prefersSundays = prefersSundays,
             preferredStrategy = preferredStrategy,
-            topWeekdaysLabel = topLabel,
+            preferredNonSundayPartner = preferredPartner,
         )
     }
 
+    private fun detectRotationStep(records: List<WeekPatternRecord>): Int? {
+        if (records.size < 3) return null
+        val steps = mutableListOf<Int>()
+        for (i in 0 until records.lastIndex) {
+            val wGap = weeksBetween(records[i].weekStart, records[i + 1].weekStart)
+            if (wGap != 1) return null
+            val a = records[i].dows
+            val b = records[i + 1].dows
+            if (a.size != 2 || b.size != 2) return null
+
+            val candidate = (-3..3).firstOrNull { step ->
+                step != 0 && setOf((a[0] + step + 7) % 7, (a[1] + step + 7) % 7) == setOf(b[0], b[1])
+            } ?: return null
+            steps.add(candidate)
+        }
+        val first = steps.first()
+        return if (steps.all { it == first }) first else null
+    }
+
+    private fun weeksBetween(start: CalendarDay, end: CalendarDay): Int {
+        var cursor = start
+        var days = 0
+        if (end >= start) {
+            while (cursor < end && days < 120) {
+                cursor = cursor.plusDays(1)
+                days++
+            }
+            return days / 7
+        }
+        return -1
+    }
+
+    private fun computeStepsFromLastAnalyzed(
+        rowStart: CalendarDay,
+        lastAnalyzedWeekStart: CalendarDay?,
+        fallbackIdx: Int,
+    ): Int {
+        if (lastAnalyzedWeekStart == null) return fallbackIdx
+        val w = weeksBetween(lastAnalyzedWeekStart, rowStart)
+        return if (w > 0) w else fallbackIdx
+    }
+
     /**
-     * Returns ordered candidate pairs of mondayBasedDow (0=Mon..6=Sun).
+     * Builds ordered candidate pairs of mondayBasedDow (0=Mon..6=Sun), always putting the user's
+     * real current-month pattern first!
      */
     private fun buildCandidatePairs(
         weekStartMode: WeekStartMode,
         effectiveStrategy: ForecastStrategy,
-        weekdayWeights: DoubleArray,
+        analysis: PatternAnalysis,
         variationIndex: Int,
     ): List<Pair<Int, Int>> {
         val basePairs: List<Pair<Int, Int>> = when (effectiveStrategy) {
-            ForecastStrategy.PRIORITIZE_SUNDAYS -> listOf(
-                5 to 6, // Sáb + Dom
-                2 to 6, // Qua + Dom
-                0 to 6, // Seg + Dom
-                3 to 6, // Qui + Dom
-                1 to 6, // Ter + Dom
-                4 to 6, // Sex + Dom
-            )
+            ForecastStrategy.PRIORITIZE_SUNDAYS -> {
+                val preferredPartner = analysis.preferredNonSundayPartner ?: 5
+                val seeded = canonicalPair(preferredPartner, 6)
+                listOf(
+                    seeded,
+                    5 to 6,
+                    2 to 6,
+                    0 to 6,
+                    3 to 6,
+                    1 to 6,
+                    4 to 6,
+                ).distinct()
+            }
 
-            ForecastStrategy.ALTERNATING -> listOf(
-                2 to 6, // Qua + Dom
-                1 to 5, // Ter + Sáb
-                0 to 4, // Seg + Sex
-                3 to 6, // Qui + Dom
-                0 to 3, // Seg + Qui
-                2 to 5, // Qua + Sáb
-            )
-
-            ForecastStrategy.DOUBLE_OFF -> listOf(
-                5 to 6, // Sáb + Dom
-                4 to 5, // Sex + Sáb
-                0 to 6, // Dom + Seg (adjacent across Mon-Sun only if Sun-Sat, still solid)
-                3 to 4, // Qui + Sex
-                0 to 1, // Seg + Ter
-                1 to 2, // Ter + Qua
-            ).let { pairs ->
-                if (weekStartMode == WeekStartMode.SUNDAY_FIRST) {
+            ForecastStrategy.ALTERNATING -> {
+                val list = mutableListOf<Pair<Int, Int>>()
+                if (analysis.hasHistory && !analysis.isConsecutiveDominant) {
+                    list.add(analysis.primaryPair)
+                    analysis.secondaryPair?.let { list.add(it) }
+                }
+                list.addAll(
                     listOf(
-                        6 to 0, // Dom + Seg
+                        2 to 6, // Qua + Dom
+                        1 to 5, // Ter + Sáb
+                        0 to 4, // Seg + Sex
+                        3 to 6, // Qui + Dom
+                        0 to 3, // Seg + Qui
+                        2 to 5, // Qua + Sáb
+                    )
+                )
+                list.distinct()
+            }
+
+            ForecastStrategy.DOUBLE_OFF -> {
+                val list = mutableListOf<Pair<Int, Int>>()
+                if (analysis.hasHistory && areAdjacentInCycle(analysis.primaryPair.first, analysis.primaryPair.second)) {
+                    list.add(analysis.primaryPair)
+                    analysis.secondaryPair?.let {
+                        if (areAdjacentInCycle(it.first, it.second)) list.add(it)
+                    }
+                }
+                val defaults = if (weekStartMode == WeekStartMode.SUNDAY_FIRST) {
+                    listOf(
+                        canonicalPair(6, 0), // Dom + Seg
                         5 to 6, // Sáb + Dom
                         4 to 5, // Sex + Sáb
                         3 to 4, // Qui + Sex
-                        1 to 2, // Ter + Qua
                         2 to 3, // Qua + Qui
+                        1 to 2, // Ter + Qua
+                        0 to 1, // Seg + Ter
                     )
                 } else {
-                    pairs
+                    listOf(
+                        5 to 6, // Sáb + Dom
+                        4 to 5, // Sex + Sáb
+                        3 to 4, // Qui + Sex
+                        2 to 3, // Qua + Qui
+                        1 to 2, // Ter + Qua
+                        0 to 1, // Seg + Ter
+                    )
                 }
+                list.addAll(defaults)
+                list.distinct()
             }
 
             ForecastStrategy.AUTO_PATTERN -> {
-                val ranked = (0..6).sortedByDescending { weekdayWeights[it] }
-                val primary = Pair(ranked[0], ranked[1]).let {
-                    if (it.first <= it.second) it else Pair(it.second, it.first)
+                val list = mutableListOf<Pair<Int, Int>>()
+                if (analysis.hasHistory) {
+                    list.add(analysis.primaryPair)
+                    analysis.secondaryPair?.let { list.add(it) }
                 }
-                listOf(
-                    primary,
-                    5 to 6,
-                    2 to 6,
-                    1 to 5,
-                    0 to 4,
-                    3 to 4,
-                ).distinct()
+                list.addAll(
+                    listOf(
+                        5 to 6,
+                        2 to 6,
+                        1 to 5,
+                        0 to 4,
+                        3 to 4,
+                    )
+                )
+                list.distinct()
             }
         }
 
-        // Rotate list smoothly when user asks for another variation.
         val shift = ((variationIndex % basePairs.size) + basePairs.size) % basePairs.size
         return if (shift == 0) basePairs else basePairs.drop(shift) + basePairs.take(shift)
+    }
+
+    private fun resolvePairForWeek(
+        strategy: ForecastStrategy,
+        effectiveStrategy: ForecastStrategy,
+        analysis: PatternAnalysis,
+        candidatePairs: List<Pair<Int, Int>>,
+        stepFromLastAnalyzed: Int,
+        weekIdx: Int,
+        variationIndex: Int,
+    ): Pair<Int, Int> {
+        // When following AUTO_PATTERN directly (variation 0), faithfully project the detected model.
+        if (strategy == ForecastStrategy.AUTO_PATTERN && variationIndex == 0 && analysis.hasHistory) {
+            return when (analysis.modelKind) {
+                DetectedModelKind.ROTATING -> {
+                    val base = analysis.lastAnalyzedPair ?: analysis.primaryPair
+                    val totalShift = analysis.rotationStep * stepFromLastAnalyzed
+                    canonicalPair(
+                        (base.first + totalShift + 70) % 7,
+                        (base.second + totalShift + 70) % 7,
+                    )
+                }
+                DetectedModelKind.ALTERNATING_AB -> {
+                    val other = analysis.secondaryPair ?: analysis.primaryPair
+                    if (stepFromLastAnalyzed % 2 == 1) other else analysis.primaryPair
+                }
+                DetectedModelKind.FIXED, DetectedModelKind.NONE -> analysis.primaryPair
+            }
+        }
+
+        // For explicit alternating strategy + variation > 0, rotate pairs smoothly week by week.
+        if (effectiveStrategy == ForecastStrategy.ALTERNATING && variationIndex > 0) {
+            return candidatePairs[(weekIdx + variationIndex) % candidatePairs.size]
+        }
+
+        return candidatePairs.first()
     }
 
     private fun pickDaysForWeek(
@@ -362,54 +575,34 @@ object ForecastEngine {
         availableInTarget: List<CalendarDay>,
         alreadyOff: List<CalendarDay>,
         needed: Int,
-        weekIdx: Int,
-        candidatePairs: List<Pair<Int, Int>>,
-        variationIndex: Int,
+        desiredPair: Pair<Int, Int>,
         effectiveStrategy: ForecastStrategy,
         analysis: PatternAnalysis,
     ): List<CalendarDay> {
-        // Choose preferred pair for this week.
-        val pair = when {
-            effectiveStrategy == ForecastStrategy.ALTERNATING && variationIndex > 0 -> {
-                candidatePairs[(weekIdx + variationIndex) % candidatePairs.size]
-            }
-            effectiveStrategy == ForecastStrategy.DOUBLE_OFF && !analysis.hasHistory && variationIndex > 0 -> {
-                candidatePairs[variationIndex % candidatePairs.size]
-            }
-            analysis.hasHistory && variationIndex == 0 && !analysis.isConsecutiveDominant -> {
-                // Keep subtle stability using top historical pair, rotating slightly on alternating histories
-                val primaryDows = (0..6).sortedByDescending { analysis.weekdayWeights[it] }.take(2)
-                if (primaryDows.size == 2) primaryDows[0] to primaryDows[1] else candidatePairs.first()
-            }
-            else -> candidatePairs.first()
-        }
-
         val targetSet = availableInTarget.toSet()
         val chosen = mutableListOf<CalendarDay>()
 
-        // If 1 day was already marked off in the previous month tail of this boundary week,
-        // pick the complementary day that keeps good balance.
+        // Boundary week with 1 confirmed day off in the tail of current month: pick the matching partner.
         if (alreadyOff.isNotEmpty() && needed == 1) {
             val existingDow = alreadyOff.first().mondayBasedDow()
             val complementDow = when {
-                existingDow == pair.first -> pair.second
-                existingDow == pair.second -> pair.first
-                effectiveStrategy == ForecastStrategy.PRIORITIZE_SUNDAYS -> 6
-                else -> pair.second
+                existingDow == desiredPair.first -> desiredPair.second
+                existingDow == desiredPair.second -> desiredPair.first
+                effectiveStrategy == ForecastStrategy.PRIORITIZE_SUNDAYS && existingDow != 6 -> 6
+                effectiveStrategy == ForecastStrategy.DOUBLE_OFF -> (existingDow + 1) % 7
+                else -> desiredPair.second
             }
             val preferred = row.firstOrNull { it.mondayBasedDow() == complementDow && it in targetSet }
-            if (preferred != null) {
-                return listOf(preferred)
-            }
+            if (preferred != null) return listOf(preferred)
         }
 
-        // First try matching exact candidate pair inside target month.
-        val firstMatch = row.firstOrNull { it.mondayBasedDow() == pair.first && it in targetSet }
-        val secondMatch = row.firstOrNull { it.mondayBasedDow() == pair.second && it in targetSet && it != firstMatch }
+        // Try matching the exact target pair inside the target month.
+        val firstMatch = row.firstOrNull { it.mondayBasedDow() == desiredPair.first && it in targetSet }
+        val secondMatch = row.firstOrNull { it.mondayBasedDow() == desiredPair.second && it in targetSet && it != firstMatch }
         if (firstMatch != null) chosen.add(firstMatch)
         if (chosen.size < needed && secondMatch != null) chosen.add(secondMatch)
 
-        // Fallback fill if the pair fell outside the target month (e.g., partial first/last week of month).
+        // Fallback fill for partial boundary weeks respecting user weights & strategy.
         if (chosen.size < needed) {
             val remaining = availableInTarget
                 .filter { it !in chosen }
@@ -417,8 +610,9 @@ object ForecastEngine {
                     val dow = day.mondayBasedDow()
                     val weight = analysis.weekdayWeights[dow]
                     val sundayBonus = if (effectiveStrategy == ForecastStrategy.PRIORITIZE_SUNDAYS && dow == 6) 10.0 else 0.0
-                    val weekendBonus = if (day.isWeekend()) 1.5 else 0.0
-                    weight + sundayBonus + weekendBonus
+                    val pairBonus = if (dow == desiredPair.first || dow == desiredPair.second) 5.0 else 0.0
+                    val weekendBonus = if (day.isWeekend()) 1.0 else 0.0
+                    weight + sundayBonus + pairBonus + weekendBonus
                 }
             for (candidate in remaining) {
                 if (chosen.size >= needed) break
@@ -430,8 +624,8 @@ object ForecastEngine {
     }
 
     /**
-     * Adjusts forecasted days inside [targetMonth] so that no streak of consecutive work days
-     * exceeds 6 days (including across the boundary from the tail of [currentMonth]).
+     * Ensures no consecutive work streak exceeds 6 days across the month transition or inside
+     * the next month while strictly preserving the 2-days-off-per-week rule.
      */
     private fun enforceMaxWorkStreak(
         currentMonth: YearMonthKey,
@@ -441,15 +635,13 @@ object ForecastEngine {
         initialForecast: Set<CalendarDay>,
     ): Set<CalendarDay> {
         val result = initialForecast.toMutableSet()
-        val scanStart = CalendarDay(currentMonth.year, currentMonth.month, 1)
-        val lastDayNum = targetMonth.daysInMonth()
-        val scanEnd = CalendarDay(targetMonth.year, targetMonth.month, lastDayNum)
+        val tailStart = CalendarDay(currentMonth.year, currentMonth.month, (currentMonth.daysInMonth() - 10).coerceAtLeast(1))
+        val scanEnd = CalendarDay(targetMonth.year, targetMonth.month, targetMonth.daysInMonth())
 
-        // Run up to 16 bounded iterations to guarantee convergence with zero infinite loops.
-        repeat(16) {
+        repeat(24) {
             var streak = 0
             var offendingDay: CalendarDay? = null
-            var cursor = scanStart
+            var cursor = tailStart
             while (cursor <= scanEnd) {
                 val isOff = if (cursor.toYearMonth() == targetMonth) {
                     cursor in result || allMarks[cursor] == DayMarkType.HOLIDAY
@@ -470,23 +662,20 @@ object ForecastEngine {
 
             if (offendingDay == null) return result
 
-            // Find the week containing offendingDay and move its latest forecasted day off
-            // to offendingDay (keeping exactly 2 days off in that week!).
             val weekRow = weekRows.firstOrNull { offendingDay in it } ?: return result
             val weekForecasts = weekRow
                 .filter { it in result && it.toYearMonth() == targetMonth }
                 .sorted()
 
-            if (weekForecasts.isNotEmpty()) {
+            if (weekForecasts.isNotEmpty() && offendingDay !in result) {
                 val toMove = weekForecasts.lastOrNull { it > offendingDay } ?: weekForecasts.first()
-                if (toMove != offendingDay && offendingDay !in result) {
+                if (toMove != offendingDay) {
                     result.remove(toMove)
                     result.add(offendingDay)
                 } else {
                     return result
                 }
             } else {
-                // Boundary edge case where offendingDay has no movable slot inside its week.
                 return result
             }
         }
@@ -499,7 +688,6 @@ object ForecastEngine {
         allMarks: Map<CalendarDay, DayMarkType>,
         forecastDays: Set<CalendarDay>,
     ): Int {
-        // Measure streak starting from the last 10 days of currentMonth through targetMonth.
         val tailStartNum = (currentMonth.daysInMonth() - 9).coerceAtLeast(1)
         var cursor = CalendarDay(currentMonth.year, currentMonth.month, tailStartNum)
         val end = CalendarDay(targetMonth.year, targetMonth.month, targetMonth.daysInMonth())
@@ -525,32 +713,49 @@ object ForecastEngine {
     private fun buildPatternDescription(
         strategy: ForecastStrategy,
         analysis: PatternAnalysis,
-        effectiveStrategy: ForecastStrategy,
+        primaryPair: Pair<Int, Int>,
         maxStreak: Int,
     ): String {
+        val pairLabel = formatPairLabel(primaryPair)
         val base = when {
             strategy != ForecastStrategy.AUTO_PATTERN -> when (strategy) {
-                ForecastStrategy.PRIORITIZE_SUNDAYS -> "Priorizando domingos"
-                ForecastStrategy.ALTERNATING -> "Folgas alternadas"
-                ForecastStrategy.DOUBLE_OFF -> "Folgas dobradas"
+                ForecastStrategy.PRIORITIZE_SUNDAYS -> "Domingos ($pairLabel)"
+                ForecastStrategy.ALTERNATING -> "Alternadas ($pairLabel)"
+                ForecastStrategy.DOUBLE_OFF -> "Dobrada ($pairLabel)"
                 ForecastStrategy.AUTO_PATTERN -> ""
             }
-            !analysis.hasHistory -> "Base Sáb/Dom"
-            else -> {
-                val style = when (effectiveStrategy) {
-                    ForecastStrategy.DOUBLE_OFF -> "dobrada"
-                    ForecastStrategy.PRIORITIZE_SUNDAYS -> "domingos"
-                    else -> "alternada"
-                }
-                "${analysis.topWeekdaysLabel} ($style)"
+            !analysis.hasHistory -> "Base: Sáb e Dom"
+            analysis.modelKind == DetectedModelKind.ROTATING -> {
+                val sign = if (analysis.rotationStep > 0) "+${analysis.rotationStep}" else "${analysis.rotationStep}"
+                "Rodízio ($sign dia/sem.)"
             }
+            analysis.modelKind == DetectedModelKind.ALTERNATING_AB -> {
+                val otherLabel = analysis.secondaryPair?.let { formatPairCompact(it) } ?: ""
+                "A/B: ${formatPairCompact(analysis.primaryPair)} ↔ $otherLabel"
+            }
+            else -> "Fixo: $pairLabel"
         }
+
         return if (maxStreak <= 6) {
-            "$base • Máx. $maxStreak dias seguidos"
+            "$base • Máx. $maxStreak dias"
         } else {
             "$base • Virada: $maxStreak dias"
         }
     }
+
+    private fun canonicalPair(a: Int, b: Int): Pair<Int, Int> =
+        if (a <= b) a to b else b to a
+
+    private fun areAdjacentInCycle(a: Int, b: Int): Boolean {
+        val diff = abs(a - b)
+        return diff == 1 || diff == 6
+    }
+
+    private fun formatPairLabel(pair: Pair<Int, Int>): String =
+        "${WEEKDAY_SHORT_PT[pair.first]} e ${WEEKDAY_SHORT_PT[pair.second]}"
+
+    private fun formatPairCompact(pair: Pair<Int, Int>): String =
+        "${WEEKDAY_SHORT_PT[pair.first]}/${WEEKDAY_SHORT_PT[pair.second]}"
 
     /**
      * Generates a clean, formatted summary ready to paste on WhatsApp.

@@ -42,7 +42,7 @@ Aplicativo Android nativo para gerenciamento e previsão inteligente de folgas n
 | Compose BOM | `2026.06.01` |
 | Room | `2.7.0` |
 | KSP | `2.3.14` |
-| Java bytecode target | `11` (execução do Gradle com JDK `17`) |
+| Java bytecode target | `11` (execução do Gradle com JDK `21`) |
 
 ---
 
@@ -52,7 +52,7 @@ Aplicativo Android nativo para gerenciamento e previsão inteligente de folgas n
 .
 ├── .github/
 │   ├── workflows/
-│   │   ├── ci.yml                # Testes unitários e build Debug em push/PR
+│   │   ├── ci.yml                # Testes unitários, Lint e build Debug em push/PR
 │   │   └── release.yml           # Build de release e publicação automática por tag
 │   ├── ISSUE_TEMPLATE/           # Templates de bug e sugestão
 │   ├── PULL_REQUEST_TEMPLATE.md  # Checklist de PR
@@ -76,17 +76,20 @@ Aplicativo Android nativo para gerenciamento e previsão inteligente de folgas n
 
 ## Como compilar e testar localmente
 
-Pré-requisitos: **JDK 17+** e **Android SDK**.
+Pré-requisitos: **JDK 21** e **Android SDK 37**.
 
 ```bash
-# Executar testes unitários da lógica 5x2
+# Executar testes unitários da lógica 5x2 e Robolectric
 ./gradlew :app:testDebugUnitTest
+
+# Executar verificação Android Lint
+./gradlew :app:lintDebug
 
 # Compilar APK de Debug
 ./gradlew :app:assembleDebug
 ```
 
-> Nota: caso o arquivo `debug.keystore` não exista localmente, você pode restaurá-lo com `base64 -d debug.keystore.base64 > debug.keystore`.
+> Nota: `debug.keystore.base64` contém apenas a chave pública padrão de **debug** (`androiddebugkey` / senha `android`) usada pelo CI. Nunca versione chaves de **release**. Caso `debug.keystore` não exista localmente, restaure com `base64 -d debug.keystore.base64 > debug.keystore`.
 
 ---
 

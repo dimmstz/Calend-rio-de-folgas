@@ -30,27 +30,40 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Definir tag da release
+      - name: Validar e definir tag da release
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
-            echo "prerelease=${{ inputs.prerelease }}" >> "$GITHUB_OUTPUT"
+            TAG="$INPUT_TAG"
+            PRERELEASE="$INPUT_PRERELEASE"
           else
-            TAG="${GITHUB_REF_NAME}"
-            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+            TAG="$GITHUB_REF_NAME"
             if echo "$TAG" | grep -qE '-(alpha|beta|rc)'; then
-              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+              PRERELEASE="true"
             else
-              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              PRERELEASE="false"
             fi
           fi
+          if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$'; then
+            echo "::error::Tag inválida: '$TAG'. Use o formato SemVer (ex.: v1.0.0)."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Configurar JDK 17
+      - name: Configurar JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+
+      - name: Configurar Android SDK 37
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.0 build-tools;37.0.0'
 
       - name: Configurar cache do Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -96,14 +109,27 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
-          cp app/build/outputs/apk/release/*.apk "app/build/outputs/calendario-de-folga-${{ steps.meta.outputs.tag }}-release.apk"
-          cp app/build/outputs/bundle/release/*.aab "app/build/outputs/calendario-de-folga-${{ steps.meta.outputs.tag }}.aab"
+          APK_FILE=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+          AAB_FILE=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' | head -n 1)
+          if [ -z "$APK_FILE" ] || [ -z "$AAB_FILE" ]; then
+            echo "::error::APK ou AAB de release não encontrado."
+            exit 1
+          fi
+          mkdir -p dist-release
+          cp "$APK_FILE" "dist-release/calendario-de-folga-${{ steps.meta.outputs.tag }}-release.apk"
+          cp "$AAB_FILE" "dist-release/calendario-de-folga-${{ steps.meta.outputs.tag }}.aab"
 
       - name: Compilar APK Debug (fallback sem secrets de assinatura)
         if: steps.signing.outputs.signed == 'false'
         run: |
           ./gradlew :app:assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/*.apk "app/build/outputs/calendario-de-folga-${{ steps.meta.outputs.tag }}-debug.apk"
+          APK_FILE=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "::error::APK de debug não encontrado."
+            exit 1
+          fi
+          mkdir -p dist-release
+          cp "$APK_FILE" "dist-release/calendario-de-folga-${{ steps.meta.outputs.tag }}-debug.apk"
 
       - name: Limpar keystore temporária
         if: always() && steps.signing.outputs.signed == 'true'
@@ -116,7 +142,6 @@ jobs:
           name: "Calendário de Folga ${{ steps.meta.outputs.tag }}"
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
-          files: |
-            app/build/outputs/calendario-de-folga-${{ steps.meta.outputs.tag }}*
+          files: dist-release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

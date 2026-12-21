@@ -21,3 +21,5 @@ debug.keystore
 !debug.keystore.base64
 .android-preview/
 .build-outputs/
+public/assets/aistudio/
+dist-release/
