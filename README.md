@@ -33,7 +33,7 @@ Aplicativo Android nativo para gerenciamento e previsão inteligente de folgas n
 | Item | Valor |
 | --- | --- |
 | Nome do app | Calendário de Folga |
-| `applicationId` | `com.aistudio.folga5x2.kqzrmp` |
+| `applicationId` | `com.dimm.calendariodefolga` |
 | Versão (`versionName` / `versionCode`) | `1.0` / `1` |
 | SDK mínimo / alvo / compilação | `minSdk 24` / `targetSdk 37` / `compileSdk 37` |
 | Kotlin | `2.4.21` |

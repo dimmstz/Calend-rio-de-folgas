@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.folga5x2.kqzrmp"
+    applicationId = "com.dimm.calendariodefolga"
     minSdk = 24
     targetSdk = 37
     versionCode = 1
