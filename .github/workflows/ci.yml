@@ -80,7 +80,7 @@ jobs:
 
       - name: Publicar relatório de testes
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
@@ -89,7 +89,7 @@ jobs:
 
       - name: Publicar relatório de Lint
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: lint-report-debug
           path: app/build/reports/lint-results-debug.html
@@ -97,7 +97,7 @@ jobs:
           retention-days: 14
 
       - name: Publicar APK Debug
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: calendario-de-folga-debug-apk
           path: app/build/outputs/apk/debug/*.apk
