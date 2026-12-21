@@ -1,0 +1,6 @@
+{
+  "name": "Calendário de Folga",
+  "description": "Gerenciamento e previsão inteligente de folgas na escala 5x2.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
