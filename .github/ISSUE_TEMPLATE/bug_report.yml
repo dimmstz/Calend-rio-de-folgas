@@ -1,0 +1,39 @@
+name: Relatar bug
+description: Informe um erro, travamento ou comportamento inesperado no app
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Descrição do problema
+      description: Explique de forma clara o que aconteceu.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Como reproduzir
+      description: Passos para chegar ao problema.
+      placeholder: |
+        1. Abrir o app
+        2. Tocar no dia ...
+        3. Observar o erro
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamento esperado
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Aparelho / Versão do Android / Versão do App
+      placeholder: Ex.: Galaxy A54, Android 14, v1.0.0
+    validations:
+      required: false

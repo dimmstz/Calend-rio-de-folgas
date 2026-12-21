@@ -1,0 +1,25 @@
+name: Sugerir melhoria
+description: Proponha um novo recurso ou ajuste visual/UX para o Calendário de Folga
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual necessidade essa melhoria resolve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Como você imagina a solução?
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Observações adicionais (opcional)
+    validations:
+      required: false

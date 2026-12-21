@@ -1,0 +1,27 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - invalid
+  categories:
+    - title: Novidades
+      labels:
+        - enhancement
+        - feature
+    - title: Correções
+      labels:
+        - bug
+        - fix
+    - title: Melhorias de Interface e UX
+      labels:
+        - ui
+        - ux
+    - title: Manutenção e Dependências
+      labels:
+        - dependencies
+        - chore
+        - ci
+    - title: Outras alterações
+      labels:
+        - '*'
