@@ -19,8 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.NextPlan
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,10 +44,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.domain.CalendarDay
 import com.example.domain.YearMonthKey
 import com.example.ui.theme.FolgaTheme
 
@@ -56,7 +55,7 @@ import com.example.ui.theme.FolgaTheme
 fun SummaryAndActionsCard(
     totalDaysOff: Int,
     totalHolidays: Int,
-    nextDayOff: CalendarDay?,
+    onCalculateNextMonthClick: () -> Unit,
     onClearClick: () -> Unit,
     onCopyWhatsAppClick: () -> Unit,
     onShareClick: () -> Unit,
@@ -71,30 +70,51 @@ fun SummaryAndActionsCard(
         border = BorderStroke(1.dp, folgaColors.cardBorder),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(folgaColors.accentGradient)
+                    .clickable(onClick = onCalculateNextMonthClick)
+                    .padding(horizontal = 16.dp)
+                    .testTag("calculate_next_month_button"),
+                contentAlignment = Alignment.Center,
             ) {
-                MetricTile(
-                    icon = Icons.Rounded.EventAvailable,
-                    iconTint = folgaColors.dayOffText,
-                    iconBg = folgaColors.dayOffBg,
-                    label = stringResource(R.string.summary_days_off),
-                    value = if (totalHolidays > 0) "$totalDaysOff  (+$totalHolidays fer.)" else "$totalDaysOff",
-                    modifier = Modifier.weight(1f),
-                )
-                MetricTile(
-                    icon = Icons.Rounded.NextPlan,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    label = stringResource(R.string.summary_next_day_off),
-                    value = nextDayOff?.formatShortPt() ?: stringResource(R.string.summary_no_next),
-                    modifier = Modifier.weight(1f),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EventRepeat,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_calculate_next),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+
+            Text(
+                text = stringResource(R.string.rule_42h_caption),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -179,62 +199,6 @@ fun SummaryAndActionsCard(
 }
 
 @Composable
-private fun MetricTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    iconTint: Color,
-    iconBg: Color,
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    val folgaColors = FolgaTheme.colors
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = folgaColors.elevatedSurface,
-        border = BorderStroke(1.dp, folgaColors.cardBorder),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun ClearMonthDialog(
     monthTitle: String,
     onConfirm: () -> Unit,
@@ -264,7 +228,8 @@ fun ClearMonthDialog(
 }
 
 @Composable
-fun ApplyForecastDialog(
+fun ConfirmCalculateNextMonthDialog(
+    sourceMonthTitle: String,
     targetMonthTitle: String,
     existingCount: Int,
     onConfirm: () -> Unit,
@@ -272,14 +237,24 @@ fun ApplyForecastDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_apply_title, targetMonthTitle)) },
-        text = { Text(pluralStringResource(R.plurals.dialog_apply_body, existingCount, targetMonthTitle, existingCount)) },
+        title = { Text(stringResource(R.string.dialog_recalc_title, targetMonthTitle)) },
+        text = {
+            Text(
+                pluralStringResource(
+                    R.plurals.dialog_recalc_body,
+                    existingCount,
+                    targetMonthTitle,
+                    existingCount,
+                    sourceMonthTitle,
+                )
+            )
+        },
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                modifier = Modifier.testTag("confirm_apply_dialog_button"),
+                modifier = Modifier.testTag("confirm_calculate_next_dialog_button"),
             ) {
-                Text(stringResource(R.string.dialog_confirm_apply))
+                Text(stringResource(R.string.dialog_confirm_calculate))
             }
         },
         dismissButton = {

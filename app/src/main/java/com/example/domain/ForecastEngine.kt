@@ -44,9 +44,18 @@ data class ForecastResult(
     val effectiveStrategy: ForecastStrategy,
     val variationNumber: Int,
     val detectedModel: DetectedModelKind = DetectedModelKind.NONE,
+    val maxWorkDaysInAnyWeek: Int = ForecastEngine.WORK_DAYS_PER_WEEK,
+    val weeklyHoursEstimate: Int = ForecastEngine.WEEKLY_HOURS_LIMIT,
+    val dailyHoursLabel: String = ForecastEngine.DAILY_HOURS_LABEL_5X2,
 )
 
 object ForecastEngine {
+
+    const val WEEKLY_HOURS_LIMIT = 42
+    const val WORK_DAYS_PER_WEEK = 5
+    const val DAYS_OFF_PER_WEEK = 2
+    const val DAILY_HOURS_LABEL_5X2 = "8h24"
+    private const val HOURS_PER_WORK_DAY = WEEKLY_HOURS_LIMIT.toDouble() / WORK_DAYS_PER_WEEK
 
     private val WEEKDAY_SHORT_PT = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
 
@@ -209,11 +218,20 @@ object ForecastEngine {
             forecastDays = adjustedDays,
         )
 
+        val maxWorkDaysInWeek = computeMaxWorkDaysInTargetWeeks(
+            targetMonth = targetMonth,
+            weekRows = targetWeeks,
+            allMarks = allMarks,
+            forecastDays = adjustedDays,
+        )
+        val weeklyHoursEstimate = kotlin.math.round(maxWorkDaysInWeek * HOURS_PER_WORK_DAY).toInt()
+
         val description = buildPatternDescription(
             strategy = strategy,
             analysis = analysis,
             primaryPair = candidatePairs.firstOrNull() ?: (5 to 6),
             maxStreak = maxStreak,
+            weeklyHoursEstimate = weeklyHoursEstimate,
         )
 
         return ForecastResult(
@@ -228,7 +246,29 @@ object ForecastEngine {
             } else {
                 DetectedModelKind.FIXED
             },
+            maxWorkDaysInAnyWeek = maxWorkDaysInWeek,
+            weeklyHoursEstimate = weeklyHoursEstimate,
+            dailyHoursLabel = DAILY_HOURS_LABEL_5X2,
         )
+    }
+
+    private fun computeMaxWorkDaysInTargetWeeks(
+        targetMonth: YearMonthKey,
+        weekRows: List<List<CalendarDay>>,
+        allMarks: Map<CalendarDay, DayMarkType>,
+        forecastDays: Set<CalendarDay>,
+    ): Int {
+        if (weekRows.isEmpty()) return WORK_DAYS_PER_WEEK
+        return weekRows.maxOf { row ->
+            row.count { day ->
+                val isOff = if (day.toYearMonth() == targetMonth) {
+                    day in forecastDays || allMarks[day] == DayMarkType.HOLIDAY
+                } else {
+                    allMarks[day] == DayMarkType.DAY_OFF || allMarks[day] == DayMarkType.HOLIDAY
+                }
+                !isOff
+            }
+        }
     }
 
     private data class WeekPatternRecord(
@@ -715,6 +755,7 @@ object ForecastEngine {
         analysis: PatternAnalysis,
         primaryPair: Pair<Int, Int>,
         maxStreak: Int,
+        weeklyHoursEstimate: Int,
     ): String {
         val pairLabel = formatPairLabel(primaryPair)
         val base = when {
@@ -736,10 +777,11 @@ object ForecastEngine {
             else -> "Fixo: $pairLabel"
         }
 
+        val hoursTag = "${weeklyHoursEstimate}h/sem"
         return if (maxStreak <= 6) {
-            "$base • Máx. $maxStreak dias"
+            "$base • $hoursTag"
         } else {
-            "$base • Virada: $maxStreak dias"
+            "$base • $hoursTag • Virada: $maxStreak d"
         }
     }
 
@@ -764,7 +806,7 @@ object ForecastEngine {
         currentMonth: YearMonthKey,
         goalSummary: MonthGoalSummary,
         allMarks: Map<CalendarDay, DayMarkType>,
-        forecast: ForecastResult,
+        forecast: ForecastResult? = null,
     ): String {
         val currentDaysOff = (1..currentMonth.daysInMonth())
             .map { CalendarDay(currentMonth.year, currentMonth.month, it) }
@@ -773,8 +815,6 @@ object ForecastEngine {
         val currentHolidays = (1..currentMonth.daysInMonth())
             .map { CalendarDay(currentMonth.year, currentMonth.month, it) }
             .filter { allMarks[it] == DayMarkType.HOLIDAY }
-
-        val forecastedSorted = forecast.forecastedDays.sorted()
 
         return buildString {
             appendLine("*Escala 5x2 — ${currentMonth.displayTitle()}*")
@@ -795,9 +835,12 @@ object ForecastEngine {
             appendLine()
             appendLine("*Meta 5x2:* ${goalSummary.completeWeeks}/${goalSummary.totalWeeks} semanas com 2 folgas")
 
-            appendLine()
-            appendLine("*Previsão ${forecast.targetMonth.displayTitle()} (${forecastedSorted.size}):*")
-            forecastedSorted.forEach { appendLine("• ${it.formatShortPt()} (prevista)") }
+            if (forecast != null) {
+                val forecastedSorted = forecast.forecastedDays.sorted()
+                appendLine()
+                appendLine("*Previsão ${forecast.targetMonth.displayTitle()} (${forecastedSorted.size}):*")
+                forecastedSorted.forEach { appendLine("• ${it.formatShortPt()} (prevista)") }
+            }
             appendLine()
             append("_Gerado no app Calendário de Folga_")
         }.trim()

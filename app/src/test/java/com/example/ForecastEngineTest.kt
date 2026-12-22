@@ -338,4 +338,32 @@ class ForecastEngineTest {
         assertTrue(text.contains("12/12"))
         assertTrue(text.contains("25/12"))
     }
+
+    @Test
+    fun respects42HourWeeklyRuleWithTwoDaysOffPerWeek() {
+        val december = YearMonthKey(2026, 12)
+        val marks = mapOf(
+            CalendarDay(2026, 12, 1) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 2) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 8) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 9) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 15) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 16) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 22) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 23) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 29) to DayMarkType.DAY_OFF,
+            CalendarDay(2026, 12, 30) to DayMarkType.DAY_OFF,
+        )
+        val result = ForecastEngine.generateNextMonthForecast(
+            currentMonth = december,
+            weekStartMode = WeekStartMode.MONDAY_FIRST,
+            allMarks = marks,
+            strategy = ForecastStrategy.AUTO_PATTERN,
+            variationIndex = 0,
+        )
+        assertEquals(5, result.maxWorkDaysInAnyWeek)
+        assertEquals(42, result.weeklyHoursEstimate)
+        assertEquals("8h24", result.dailyHoursLabel)
+        assertTrue(result.patternDescription.contains("42h/sem"))
+    }
 }

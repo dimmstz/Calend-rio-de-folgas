@@ -88,8 +88,8 @@ class ScheduleViewModel(
             currentMonth = month,
             weekStartMode = prefs.weekStartMode,
             allMarks = allMarks,
-            strategy = prefs.forecastStrategy,
-            variationIndex = controls.variationIndex,
+            strategy = ForecastStrategy.AUTO_PATTERN,
+            variationIndex = 0,
         )
         val nextDayOff = ForecastEngine.findNextDayOff(today, allMarks)
         val nextMonthCount = allMarks.keys.count { it.toYearMonth() == nextMonth }
@@ -203,6 +203,21 @@ class ScheduleViewModel(
         }
     }
 
+    fun calculateAndMarkNextMonth(): ForecastResult {
+        val snapshot = uiState.value
+        val result = ForecastEngine.generateNextMonthForecast(
+            currentMonth = snapshot.currentMonth,
+            weekStartMode = snapshot.weekStartMode,
+            allMarks = snapshot.allMarks,
+            strategy = ForecastStrategy.AUTO_PATTERN,
+            variationIndex = 0,
+        )
+        viewModelScope.launch {
+            repository.applyForecastToMonth(result.targetMonth, result.forecastedDays)
+        }
+        return result
+    }
+
     fun applyForecastAsCurrentMonth(): YearMonthKey {
         val snapshot = uiState.value
         val targetMonth = snapshot.forecast.targetMonth
@@ -223,7 +238,7 @@ class ScheduleViewModel(
             currentMonth = state.currentMonth,
             goalSummary = state.goalSummary,
             allMarks = state.allMarks,
-            forecast = state.forecast,
+            forecast = null,
         )
     }
 
