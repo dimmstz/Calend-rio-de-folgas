@@ -102,9 +102,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -di debug.keystore.base64 > debug.keystore
-            test -s debug.keystore
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -di debug.keystore.base64 > debug.keystore
+              test -s debug.keystore
+            else
+              echo "::warning::debug.keystore.base64 não encontrado no repositório. Gerando debug.keystore temporária para assinatura de debug no CI."
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -storetype PKCS12 \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Executar testes unitários
